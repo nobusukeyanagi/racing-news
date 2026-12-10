@@ -38,14 +38,17 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Build page
         id: build
+        env:
+          REFRESH_NEWS: ${{ contains(github.event.head_commit.message, '[refresh news]') }}
         shell: bash
         run: |
           rm -rf site
-          if [[ "$GITHUB_EVENT_NAME" == "push" && -f previous-site/snapshot.json ]]; then
-            cp -R previous-site site
-            python scripts/build.py --from-snapshot site/snapshot.json --output site
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$REFRESH_NEWS" != "true" && -f previous-site/snapshot.json ]] &&
+             cp -R previous-site site &&
+             python scripts/build.py --from-snapshot site/snapshot.json --output site; then
             echo '保存済みデータからページを再生成しました'
           else
+            rm -rf site
             python scripts/build.py --output site --previous-site previous-site
             echo 'fresh=true' >> "$GITHUB_OUTPUT"
           fi
@@ -115,3 +118,25 @@ jobs:
               if response.status not in (200, 204):
                   raise RuntimeError(f"Discord returned HTTP {response.status}")
           PY
+
+  keep-schedule-active:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Record repository activity after 30 idle days
+        shell: bash
+        run: |
+          last_commit=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          if (( now - last_commit >= 30 * 24 * 60 * 60 )); then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --allow-empty -m 'chore: keep racing news schedule active [skip ci]'
+            git push origin HEAD:main
+          fi
